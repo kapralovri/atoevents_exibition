@@ -74,6 +74,8 @@ class EventDocument(Base):
     doc_type: Mapped[str] = mapped_column(String(64))  # exhibitor_manual, technical_requirements, setup_schedule
     title: Mapped[str] = mapped_column(String(256))
     s3_key: Mapped[str] = mapped_column(String(1024))
+    original_filename: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    stand_inventory_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     version_label: Mapped[str] = mapped_column(String(64), default="1.0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

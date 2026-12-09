@@ -181,12 +181,13 @@ export default function AdminEventDetailPage() {
 
       // Fire all registrations in parallel; collect partial successes/failures
       const settled = await Promise.allSettled(
-        validRows.map(row => {
+        validRows.map((row, rowIndex) => {
           const payload = row.is_custom
             ? {
                 event_id: parseInt(eventId),
                 company_name: newExhibitor.company_name,
                 email: newExhibitor.email,
+                send_email: rowIndex === 0,
                 stand_package: "BESPOKE",
                 stand_configuration: row.custom_config,
                 area_m2: row.custom_area,
@@ -195,6 +196,7 @@ export default function AdminEventDetailPage() {
                 event_id: parseInt(eventId),
                 company_name: newExhibitor.company_name,
                 email: newExhibitor.email,
+                send_email: rowIndex === 0,
                 stand_inventory_id: row.stand_inventory_id,
               };
           return apiFetch<RegResult>(

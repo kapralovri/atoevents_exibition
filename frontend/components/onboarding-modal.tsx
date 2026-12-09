@@ -12,7 +12,7 @@ interface OnboardingModalProps {
 }
 
 const TASKS = [
-  { icon: Image,    label: "Upload booth graphics",        desc: "TIFF files for each stand element — validated automatically" },
+  { icon: Image,    label: "Upload booth graphics",        desc: "TIFF, JPG or PDF files for each stand element — reviewed manually" },
   { icon: FileText, label: "Company description",          desc: "Up to 1 000 characters for the exhibition catalogue" },
   { icon: Users,    label: "Participant list",             desc: "Register your team and badge types (Complimentary / Additional)" },
 ];

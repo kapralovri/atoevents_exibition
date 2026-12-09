@@ -1,9 +1,13 @@
 import asyncio
+import base64
+import binascii
+import io
 import tempfile
 from datetime import datetime, timezone
 from typing import Annotated, Any, Optional, List, Dict
 
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request
+from PIL import Image
 from pydantic import BaseModel
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -35,6 +39,7 @@ from app.schemas.portal import (
 )
 from app.services import storage
 from app.services.audit_service import log_event
+from app.services.final_stand import final_stand_data, reset_final_signature
 from app.services.deadlines import refresh_exhibitor_locks
 from app.services.email_service import (
     notify_admin_change_request,
@@ -120,7 +125,7 @@ def me(user: Annotated[User, Depends(get_current_user)], db: Session = Depends(g
 @router.get("/me/exhibitor")
 def me_exhibitor(user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Convenience endpoint: returns the current user's first exhibitor record + event context."""
-    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).first()
+    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).order_by(Exhibitor.id).first()
     if not ex:
         raise HTTPException(404, "No exhibitor profile found for this user")
     ev = _event(db, ex.event_id)
@@ -161,7 +166,7 @@ def me_exhibitor(user: Annotated[User, Depends(get_current_user)], db: Session =
         "deadline_company_profile": str(ev.deadline_company_profile) if ev.deadline_company_profile else None,
         "deadline_participants": str(ev.deadline_participants) if ev.deadline_participants else None,
         "deadline_final_graphics": str(ev.deadline_final_graphics) if ev.deadline_final_graphics else None,
-        "needs_manual_modal": ex.manual_acknowledged_at is None,
+        "needs_manual_modal": ex.manual_acknowledged_at is None and not ex.manual_defer_until_next_login,
         "gdpr_ok": ex.gdpr_consent_at is not None,
         "locks": {
             "graphics": ex.section_graphics_locked,
@@ -264,7 +269,7 @@ def _graphic_status(raw: Optional[str]) -> str:
 @router.get("/me/exhibitor/graphics")
 def me_exhibitor_graphics(user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
     """Convenience endpoint: returns graphic slots for the current user's exhibitor."""
-    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).first()
+    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).order_by(Exhibitor.id).first()
     if not ex:
         raise HTTPException(404, "No exhibitor profile found for this user")
     slots = slots_for_exhibitor(ex.stand_package, ex.stand_configuration, ex.area_m2)
@@ -285,7 +290,7 @@ def me_exhibitor_graphics(user: Annotated[User, Depends(get_current_user)], db: 
             "file_size": upload.size_bytes if upload else None,
             "uploaded_at": upload.created_at.isoformat() if upload else None,
             "version_number": None,
-            "admin_comment": ex.graphics_admin_comment if upload else None,
+            "admin_comment": (upload.validation_message or ex.graphics_admin_comment) if upload else None,
             "preview_url": storage.presign_get(upload.preview_s3_key) if (upload and upload.preview_s3_key) else None,
         })
     return result
@@ -310,7 +315,7 @@ def me_patch_company(
     db: Session = Depends(get_db),
 ) -> Dict[str, str]:
     """Convenience: update company profile for current user's exhibitor."""
-    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).first()
+    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).order_by(Exhibitor.id).first()
     if not ex:
         raise HTTPException(404, "No exhibitor profile found")
     if ex.section_company_locked or ex.company_status == "APPROVED":
@@ -328,7 +333,13 @@ def me_patch_company(
     if body.logo_s3_key is not None:
         cp.logo_s3_key = body.logo_s3_key
     if body.tv_location is not None:
-        ex.tv_location = body.tv_location
+        location = body.tv_location.strip()
+        if location:
+            if ex.stand_package != "SYSTEM":
+                raise HTTPException(403, "The TV option is available for Pro stands only")
+            if location not in ("On counter", "On wall"):
+                raise HTTPException(400, "TV location must be On counter or On wall")
+        ex.tv_location = location or None
     # Only reset review status when actual company-profile content is being changed
     if any([body.company_name, body.website, body.company_description, body.logo_s3_key]):
         ex.company_status = "DRAFT"
@@ -343,7 +354,7 @@ def me_submit_description(
     db: Session = Depends(get_db),
 ) -> Dict[str, str]:
     """Convenience: submit company description for review."""
-    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).first()
+    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).order_by(Exhibitor.id).first()
     if not ex:
         raise HTTPException(404, "No exhibitor profile found")
     if ex.section_company_locked:
@@ -364,7 +375,7 @@ def me_submit_company_video(
     db: Session = Depends(get_db),
 ) -> Dict[str, str]:
     """Optional task: link a company video. No admin review — exhibitor-controlled."""
-    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).first()
+    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).order_by(Exhibitor.id).first()
     if not ex:
         raise HTTPException(404, "No exhibitor profile found")
     if ex.fully_locked:
@@ -381,7 +392,7 @@ def me_dismiss_company_video(
     db: Session = Depends(get_db),
 ) -> Dict[str, str]:
     """Optional task: exhibitor declares a company video is not needed."""
-    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).first()
+    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).order_by(Exhibitor.id).first()
     if not ex:
         raise HTTPException(404, "No exhibitor profile found")
     if ex.fully_locked:
@@ -399,7 +410,7 @@ def me_put_participants(
     db: Session = Depends(get_db),
 ) -> Dict[str, str]:
     """Convenience: bulk-replace participants list for current user's exhibitor."""
-    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).first()
+    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).order_by(Exhibitor.id).first()
     if not ex:
         raise HTTPException(404, "No exhibitor profile found")
     if ex.section_participants_locked:
@@ -438,7 +449,7 @@ def me_logo_presign(
     db: Session = Depends(get_db),
 ) -> Dict[str, str]:
     """Return a presigned PUT URL for uploading a company logo image."""
-    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).first()
+    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).order_by(Exhibitor.id).first()
     if not ex:
         raise HTTPException(404, "No exhibitor profile found")
     if ex.section_company_locked or ex.company_status == "APPROVED":
@@ -481,7 +492,7 @@ def me_graphics_presign(
     db: Session = Depends(get_db),
 ) -> Dict[str, str]:
     """Convenience: presign graphic upload for current user's exhibitor."""
-    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).first()
+    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).order_by(Exhibitor.id).first()
     if not ex:
         raise HTTPException(404, "No exhibitor profile found")
     _graphics_upload_allowed(ex)
@@ -509,7 +520,7 @@ def me_graphics_finalize(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Convenience: finalize graphic upload for current user's exhibitor."""
-    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).first()
+    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).order_by(Exhibitor.id).first()
     if not ex:
         raise HTTPException(404, "No exhibitor profile found")
     _graphics_upload_allowed(ex)
@@ -577,7 +588,7 @@ def exhibitor_summary(
     refresh_exhibitor_locks(ex, ev)
     db.commit()
     db.refresh(ex)
-    needs_manual_modal = ex.manual_acknowledged_at is None
+    needs_manual_modal = ex.manual_acknowledged_at is None and not ex.manual_defer_until_next_login
     return {
         "company_name": ex.company_name,
         "event_id": ex.event_id,
@@ -677,10 +688,18 @@ def _finalize_graphic_upload(
     request: Optional[Request],
     background_tasks: Optional[BackgroundTasks],
 ) -> Dict[str, Any]:
+    allowed_prefixes = (
+        f"graphics/{ex.id}/{slot_key}/",
+        f"events/{ex.event_id}/exhibitors/{ex.id}/graphics/",
+    )
+    if not s3_key.startswith(allowed_prefixes):
+        raise HTTPException(400, "Invalid graphics upload")
     try:
         size_bytes = int(storage.head_object(s3_key)["ContentLength"])
-    except Exception:  # noqa: BLE001
-        size_bytes = 0
+    except Exception as exc:
+        raise HTTPException(400, "File upload is not complete") from exc
+    if size_bytes <= 0 or size_bytes > settings.max_upload_bytes:
+        raise HTTPException(400, "File size exceeds the 500 MB limit")
     slot = next(
         (s for s in slots_for_exhibitor(ex.stand_package, ex.stand_configuration, ex.area_m2) if s.key == slot_key),
         None,
@@ -760,6 +779,7 @@ def _finalize_graphic_upload(
         validation_message=msg if msg else None,
     )
     db.add(gu)
+    reset_final_signature(ex)
     ex.graphics_status = "UNDER_REVIEW"
     db.commit()
     db.refresh(gu)
@@ -823,16 +843,10 @@ def multipart_complete(
 def me_final_pdf(user: Annotated[User, Depends(get_current_user)], db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Return a presigned GET URL for the final stand visualization PDF,
     attached by the admin after graphics review."""
-    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).first()
+    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).order_by(Exhibitor.id).first()
     if not ex:
         raise HTTPException(404, "No exhibitor profile found")
-    if not ex.final_stand_pdf_s3_key:
-        return {"url": None, "filename": None, "uploaded_at": None}
-    return {
-        "url": storage.presign_get(ex.final_stand_pdf_s3_key),
-        "filename": ex.final_stand_pdf_filename,
-        "uploaded_at": ex.final_stand_pdf_uploaded_at.isoformat() if ex.final_stand_pdf_uploaded_at else None,
-    }
+    return final_stand_data(db, ex)
 
 
 @router.get("/exhibitors/{exhibitor_id}/preview")
@@ -911,11 +925,55 @@ def approve_graphics(
     user: Annotated[User, Depends(get_current_user)],
     db: Session = Depends(get_db),
 ) -> Dict[str, str]:
-    if not body.signature_accepted:
-        raise HTTPException(400, "Signature required")
+    if not body.signature_accepted or is_staff(user.role):
+        raise HTTPException(403, "Only the exhibitor can sign the final layout")
     ex = _get_exhibitor(db, exhibitor_id, user)
-    if ex.graphics_status != "UNDER_REVIEW" and ex.graphics_status != "APPROVED":
-        pass
+    if ex.section_graphics_locked or ex.graphics_status == "APPROVED":
+        raise HTTPException(400, "Final layout is already signed and locked")
+    if not ex.final_stand_pdf_s3_key:
+        raise HTTPException(400, "Final stand PDF is not attached")
+    if len(body.signature_name.strip()) < 2:
+        raise HTTPException(400, "Signer name is required")
+
+    required_slots = [slot for slot in slots_for_exhibitor(ex.stand_package, ex.stand_configuration, ex.area_m2) if slot.required]
+    uploads = {
+        upload.slot_key: upload
+        for upload in db.query(GraphicUpload).filter(GraphicUpload.exhibitor_id == ex.id)
+    }
+    if any(slot.key not in uploads for slot in required_slots):
+        raise HTTPException(400, "Upload all required graphics before signing")
+    if any(uploads[slot.key].validation_status in ("INVALID", "REVISION_NEEDED") for slot in required_slots):
+        raise HTTPException(400, "Resolve the requested graphics revisions before signing")
+
+    prefix = "data:image/png;base64,"
+    if not body.signature_data_url.startswith(prefix):
+        raise HTTPException(400, "Signature must be a PNG image")
+    try:
+        signature = base64.b64decode(body.signature_data_url[len(prefix):], validate=True)
+        if len(signature) > 2 * 1024 * 1024:
+            raise ValueError("Signature is too large")
+        with Image.open(io.BytesIO(signature)) as image:
+            if image.format != "PNG":
+                raise ValueError("Signature must be a PNG image")
+            image.load()
+            if image.width < 10 or image.height < 10:
+                raise ValueError("Signature image is too small")
+            if image.convert("RGBA").getchannel("A").getbbox() is None:
+                raise ValueError("Signature is empty")
+    except (ValueError, binascii.Error, OSError) as exc:
+        raise HTTPException(400, "Invalid signature image") from exc
+
+    signed_at = datetime.now(timezone.utc)
+    signature_key = storage.new_upload_key(
+        f"exhibitors/{ex.id}/signatures",
+        "final_stand.png",
+    )
+    storage.upload_bytes(signature_key, signature, "image/png")
+    ex.final_stand_signature_s3_key = signature_key
+    ex.final_stand_signature_name = body.signature_name.strip()
+    ex.final_stand_signed_by_user_id = user.id
+    ex.final_stand_signed_at = signed_at
+    ex.final_stand_signed_pdf_s3_key = ex.final_stand_pdf_s3_key
     ex.graphics_status = "APPROVED"
     ex.section_graphics_locked = True
     db.commit()
@@ -925,9 +983,15 @@ def approve_graphics(
         event_type="graphic_signature_confirm",
         ip=get_client_ip(request),
         user_agent=request.headers.get("user-agent"),
-        payload={"exhibitor_id": exhibitor_id},
+        payload={
+            "exhibitor_id": exhibitor_id,
+            "signature_name": ex.final_stand_signature_name,
+            "signed_at": signed_at.isoformat(),
+            "signed_pdf_s3_key": ex.final_stand_signed_pdf_s3_key,
+            "signature_s3_key": signature_key,
+        },
     )
-    return {"status": "ok"}
+    return {"status": "ok", "signed_at": signed_at.isoformat()}
 
 
 @router.get("/exhibitors/{exhibitor_id}/company")
@@ -1227,6 +1291,42 @@ def change_request(
     return {"id": cr.id}
 
 
+def _stand_inventory_ids(ex: Exhibitor, ev: Event) -> set[str]:
+    if ex.stand_inventory_id:
+        return {ex.stand_inventory_id}
+    return {
+        str(item.get("id"))
+        for item in ev.stand_inventory or []
+        if item.get("package") == ex.stand_package
+        and item.get("configuration") == ex.stand_configuration
+        and float(item.get("area_m2", 0)) == float(ex.area_m2)
+    }
+
+
+@router.get("/me/exhibitor/technical-requirements")
+def current_technical_requirements(
+    user: Annotated[User, Depends(get_current_user)],
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    ex = db.query(Exhibitor).filter(Exhibitor.user_id == user.id).order_by(Exhibitor.id).first()
+    if not ex:
+        raise HTTPException(404, "No exhibitor profile found")
+    ev = _event(db, ex.event_id)
+    inventory_ids = _stand_inventory_ids(ex, ev)
+    documents = db.query(EventDocument).filter(
+        EventDocument.event_id == ex.event_id,
+        EventDocument.doc_type == "technical_requirements",
+    ).order_by(EventDocument.created_at.desc(), EventDocument.id.desc()).all()
+    document = next((d for d in documents if d.stand_inventory_id in inventory_ids), None)
+    if not document:
+        document = next((d for d in documents if d.stand_inventory_id is None), None)
+    return {
+        "title": document.title if document else None,
+        "filename": document.original_filename if document else None,
+        "download_url": storage.presign_get(document.s3_key) if document else None,
+    }
+
+
 @router.get("/events/{event_id}/documents")
 def list_documents(
     event_id: int,
@@ -1236,16 +1336,28 @@ def list_documents(
     ex_rows = db.query(Exhibitor).filter(Exhibitor.user_id == user.id, Exhibitor.event_id == event_id).all()
     if not is_staff(user.role) and not ex_rows:
         raise HTTPException(403, "Forbidden")
-    docs = db.query(EventDocument).filter(EventDocument.event_id == event_id).all()
+    allowed_inventory_ids: set[str] = set()
+    if not is_staff(user.role):
+        ev = _event(db, event_id)
+        for profile in ex_rows:
+            allowed_inventory_ids.update(_stand_inventory_ids(profile, ev))
+    docs = db.query(EventDocument).filter(EventDocument.event_id == event_id).order_by(EventDocument.created_at, EventDocument.id).all()
     return [
         {
             "id": d.id,
             "doc_type": d.doc_type,
             "title": d.title,
+            "s3_key": d.s3_key,
+            "original_filename": d.original_filename,
+            "stand_inventory_id": d.stand_inventory_id,
             "version_label": d.version_label,
             "download_url": storage.presign_get(d.s3_key),
         }
         for d in docs
+        if is_staff(user.role)
+        or d.doc_type != "technical_requirements"
+        or d.stand_inventory_id is None
+        or d.stand_inventory_id in allowed_inventory_ids
     ]
 
 

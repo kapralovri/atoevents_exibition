@@ -29,6 +29,7 @@ from app.services import storage
 from app.services.audit_service import log_event
 from app.services.deadlines import refresh_exhibitor_locks
 from app.services.email_service import (
+    render_event_access,
     render_password_reset,
     render_reminder,
     render_section_unlocked,
@@ -37,6 +38,7 @@ from app.services.email_service import (
     render_welcome_manager,
     send_email,
 )
+from app.services.final_stand import final_stand_data, reset_final_signature
 from app.services.recipients import event_recipient_emails
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -125,6 +127,7 @@ class ExhibitorCreate(BaseModel):
     stand_package: Optional[str] = Field(None, pattern="^(SHELL_ONLY|SYSTEM|BESPOKE)$")
     stand_configuration: Optional[str] = Field(None, pattern="^(LINEAR|ANGULAR|PENINSULA|ISLAND)$")
     area_m2: Optional[float] = Field(None, gt=0)
+    send_email: bool = True
 
 
 class ExhibitorUpdate(BaseModel):
@@ -141,6 +144,8 @@ class DocPresignBody(BaseModel):
     title: str
     version_label: str = "1.0"
     content_type: str = "application/pdf"
+    stand_inventory_id: Optional[str] = None
+    original_filename: Optional[str] = None
 
 
 class DocCompleteBody(BaseModel):
@@ -148,6 +153,8 @@ class DocCompleteBody(BaseModel):
     doc_type: str
     title: str
     version_label: str = "1.0"
+    stand_inventory_id: Optional[str] = None
+    original_filename: Optional[str] = None
 
 
 class FaqUpsert(BaseModel):
@@ -573,21 +580,45 @@ def list_event_documents(event_id: int, db: Session = Depends(get_db)) -> List[D
             "doc_type": d.doc_type,
             "title": d.title,
             "s3_key": d.s3_key,
+            "original_filename": d.original_filename,
+            "stand_inventory_id": d.stand_inventory_id,
             "version_label": d.version_label,
+            "download_url": storage.presign_get(d.s3_key),
             "created_at": d.created_at.isoformat(),
         }
         for d in ev.documents
     ]
 
 
+def _validate_document_target(ev: Event, body: DocPresignBody | DocCompleteBody) -> None:
+    if body.doc_type not in ("exhibitor_manual", "technical_requirements", "setup_schedule"):
+        raise HTTPException(400, "Invalid document type")
+    if body.stand_inventory_id and not any(i.get("id") == body.stand_inventory_id for i in ev.stand_inventory or []):
+        raise HTTPException(400, "Stand configuration is not available for this event")
+    if body.doc_type == "technical_requirements" and not body.stand_inventory_id:
+        raise HTTPException(400, "Technical requirements must be assigned to a stand configuration")
+
+
 @router.post("/events/{event_id}/documents/presign", dependencies=[Depends(require_admin)])
-def presign_event_document(event_id: int, body: DocPresignBody, db: Session = Depends(get_db)) -> Dict[str, str]:
+def presign_event_document(event_id: int, body: DocPresignBody, db: Session = Depends(get_db)) -> Dict[str, Any]:
     ev = db.query(Event).filter(Event.id == event_id).first()
     if not ev:
         raise HTTPException(404, "Event not found")
-    key = storage.new_upload_key(f"events/{event_id}/docs", body.title.replace(" ", "_") + ".pdf")
+    _validate_document_target(ev, body)
+    if body.content_type != "application/pdf":
+        raise HTTPException(400, "Only PDF documents are accepted")
+    filename = body.original_filename or f"{body.title.replace(' ', '_')}.pdf"
+    key = storage.new_upload_key(f"events/{event_id}/docs", filename)
     p = storage.presign_put(key, body.content_type)
-    return {"upload_url": p["url"], "s3_key": key, "doc_type": body.doc_type, "title": body.title, "version_label": body.version_label}
+    return {
+        "upload_url": p["url"],
+        "s3_key": key,
+        "doc_type": body.doc_type,
+        "title": body.title,
+        "version_label": body.version_label,
+        "stand_inventory_id": body.stand_inventory_id,
+        "original_filename": filename,
+    }
 
 
 @router.post("/events/{event_id}/documents/complete", dependencies=[Depends(require_admin)])
@@ -595,11 +626,16 @@ def complete_event_document(event_id: int, body: DocCompleteBody, db: Session = 
     ev = db.query(Event).filter(Event.id == event_id).first()
     if not ev:
         raise HTTPException(404, "Event not found")
+    _validate_document_target(ev, body)
+    if not body.s3_key.startswith(f"events/{event_id}/docs/"):
+        raise HTTPException(400, "Invalid document upload")
     doc = EventDocument(
         event_id=event_id,
         doc_type=body.doc_type,
         title=body.title,
         s3_key=body.s3_key,
+        original_filename=body.original_filename,
+        stand_inventory_id=body.stand_inventory_id,
         version_label=body.version_label,
     )
     db.add(doc)
@@ -671,6 +707,8 @@ def presign_final_pdf(exhibitor_id: int, body: FinalPdfPresignBody, db: Session 
     ex = db.query(Exhibitor).filter(Exhibitor.id == exhibitor_id).first()
     if not ex:
         raise HTTPException(404, "Exhibitor not found")
+    if body.content_type != "application/pdf" or not body.filename.lower().endswith(".pdf"):
+        raise HTTPException(400, "Only PDF files are accepted")
     safe_name = body.filename.replace("/", "_")[:200]
     key = storage.new_upload_key(f"exhibitors/{exhibitor_id}/final_pdf", safe_name)
     p = storage.presign_put(key, body.content_type)
@@ -682,8 +720,19 @@ def complete_final_pdf(exhibitor_id: int, body: FinalPdfCompleteBody, db: Sessio
     ex = db.query(Exhibitor).filter(Exhibitor.id == exhibitor_id).first()
     if not ex:
         raise HTTPException(404, "Exhibitor not found")
-    # Drop any previous final PDF from storage
-    if ex.final_stand_pdf_s3_key and ex.final_stand_pdf_s3_key != body.s3_key:
+    if not body.s3_key.startswith(f"exhibitors/{exhibitor_id}/final_pdf/"):
+        raise HTTPException(400, "Invalid final PDF upload")
+    try:
+        metadata = storage.head_object(body.s3_key)
+        size = int(metadata["ContentLength"])
+        content_type = metadata.get("ContentType", "")
+    except Exception as exc:
+        raise HTTPException(400, "File upload is not complete") from exc
+    if size <= 0 or size > 100 * 1024 * 1024:
+        raise HTTPException(400, "PDF exceeds the 100 MB limit")
+    if content_type != "application/pdf":
+        raise HTTPException(400, "Only PDF files are accepted")
+    if ex.final_stand_pdf_s3_key and ex.final_stand_pdf_s3_key != body.s3_key and not ex.final_stand_signed_pdf_s3_key:
         try:
             storage.delete_object(ex.final_stand_pdf_s3_key)
         except Exception:  # noqa: BLE001
@@ -691,6 +740,9 @@ def complete_final_pdf(exhibitor_id: int, body: FinalPdfCompleteBody, db: Sessio
     ex.final_stand_pdf_s3_key = body.s3_key
     ex.final_stand_pdf_filename = body.filename
     ex.final_stand_pdf_uploaded_at = datetime.now(timezone.utc)
+    reset_final_signature(ex)
+    ex.graphics_status = "UNDER_REVIEW"
+    ex.section_graphics_locked = False
     db.commit()
     return {"status": "ok"}
 
@@ -700,13 +752,7 @@ def get_final_pdf(exhibitor_id: int, db: Session = Depends(get_db)) -> Dict[str,
     ex = db.query(Exhibitor).filter(Exhibitor.id == exhibitor_id).first()
     if not ex:
         raise HTTPException(404, "Exhibitor not found")
-    if not ex.final_stand_pdf_s3_key:
-        return {"url": None, "filename": None, "uploaded_at": None}
-    return {
-        "url": storage.presign_get(ex.final_stand_pdf_s3_key),
-        "filename": ex.final_stand_pdf_filename,
-        "uploaded_at": ex.final_stand_pdf_uploaded_at.isoformat() if ex.final_stand_pdf_uploaded_at else None,
-    }
+    return final_stand_data(db, ex)
 
 
 # ── Exhibitor endpoints ───────────────────────────────────────────────────────
@@ -764,13 +810,16 @@ def create_exhibitor(
         area_m2 = float(body.area_m2)
 
     # ── User resolution ───────────────────────────────────────────────────────
-    existing_user = db.query(User).filter(User.email == str(body.email)).first()
+    email = str(body.email).strip().lower()
+    existing_user = db.query(User).filter(func.lower(User.email) == email).first()
     is_new_user = existing_user is None
     if is_new_user:
         pwd = _random_password()
-        existing_user = User(email=str(body.email), hashed_password=hash_password(pwd), role=UserRole.EXHIBITOR.value)
+        existing_user = User(email=email, hashed_password=hash_password(pwd), role=UserRole.EXHIBITOR.value)
         db.add(existing_user)
         db.flush()
+    elif is_staff(existing_user.role):
+        raise HTTPException(400, "This email belongs to an organizer account")
     else:
         pwd = None
 
@@ -806,12 +855,17 @@ def create_exhibitor(
             "is_new_user": is_new_user,
         },
     )
-    if is_new_user and pwd:
-        login_url = f"{settings.frontend_url}/login"
-        text, html = render_welcome_exhibitor(login_url, str(body.email), pwd)
+    if body.send_email:
+        login_url = f"{settings.frontend_url.rstrip('/')}/login"
+        if is_new_user and pwd:
+            text, html = render_welcome_exhibitor(login_url, email, pwd)
+            subject = "ATO COMM — Exhibitor Portal access"
+        else:
+            text, html = render_event_access(login_url, ev.name)
+            subject = f"Your access to {ev.name}"
 
         def _send_sync() -> None:
-            asyncio.run(send_email(str(body.email), "ATO COMM — Exhibitor Portal access", text, html))
+            asyncio.run(send_email(email, subject, text, html))
 
         background_tasks.add_task(_send_sync)
     return {
@@ -853,6 +907,7 @@ def get_exhibitor(exhibitor_id: int, db: Session = Depends(get_db)) -> Dict[str,
         "company_video_url": ex.company_video_url,
         "event_id": ex.event_id,
         "stand_inventory_id": ex.stand_inventory_id,
+        "tv_location": ex.tv_location,
         "company_description": ex.company_profile.description if ex.company_profile else "",
         "website": ex.company_profile.website if ex.company_profile else "",
         # Short TTL (5 min): admin preview only, discourages link sharing
@@ -1040,7 +1095,7 @@ def get_exhibitor_graphics(exhibitor_id: int, db: Session = Depends(get_db)) -> 
     ex = db.query(Exhibitor).filter(Exhibitor.id == exhibitor_id).first()
     if not ex:
         raise HTTPException(404, "Exhibitor not found")
-    graphics = db.query(GraphicUpload).filter(GraphicUpload.exhibitor_id == exhibitor_id).all()
+    graphics = db.query(GraphicUpload).filter(GraphicUpload.exhibitor_id == exhibitor_id).order_by(GraphicUpload.id).all()
     return [
         {
             "id": g.id,
@@ -1066,7 +1121,8 @@ def approve_graphic(upload_id: int, background_tasks: BackgroundTasks, db: Sessi
     g.validation_status = "APPROVED"
     ex = db.query(Exhibitor).filter(Exhibitor.id == g.exhibitor_id).first()
     if ex:
-        ex.graphics_status = "APPROVED"
+        if not ex.final_stand_signed_at:
+            ex.graphics_status = "UNDER_REVIEW"
         ex.graphics_admin_comment = None
     db.commit()
     if ex:
@@ -1097,7 +1153,9 @@ def request_graphic_revision(
     g.validation_message = comment
     ex = db.query(Exhibitor).filter(Exhibitor.id == g.exhibitor_id).first()
     if ex:
+        reset_final_signature(ex)
         ex.graphics_status = "REVISION_NEEDED"
+        ex.section_graphics_locked = False
         ex.graphics_admin_comment = comment
     db.commit()
     if ex:
@@ -1173,9 +1231,9 @@ def set_exhibitor_status(
 def unlock_sections(
     exhibitor_id: int,
     background_tasks: BackgroundTasks,
-    graphics: bool = False,
-    company: bool = False,
-    participants: bool = False,
+    graphics: bool = True,
+    company: bool = True,
+    participants: bool = True,
     db: Session = Depends(get_db),
 ) -> Dict[str, str]:
     ex = db.query(Exhibitor).filter(Exhibitor.id == exhibitor_id).first()
@@ -1183,6 +1241,8 @@ def unlock_sections(
         raise HTTPException(404, "Exhibitor not found")
     unlocked: List[str] = []
     if graphics:
+        reset_final_signature(ex)
+        ex.graphics_status = "UNDER_REVIEW"
         ex.section_graphics_locked = False
         unlocked.append("graphics")
     if company:

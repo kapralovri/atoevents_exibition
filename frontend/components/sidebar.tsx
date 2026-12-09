@@ -14,6 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
   LayoutDashboard,
+  MessageSquare,
   ReceiptText,
   UsersRound,
 } from "lucide-react";
@@ -34,6 +35,7 @@ const navItems: NavItem[] = [
   { title: "Dashboard",       href: "/dashboard",       icon: LayoutDashboard, role: "exhibitor", section: "main" },
   { title: "Events",          href: "/events",           icon: Calendar,        role: "exhibitor", section: "main" },
   { title: "Tasks",           href: "/tasks",            icon: CheckSquare,     role: "exhibitor", section: "main" },
+  { title: "Messages",        href: "/messages",         icon: MessageSquare,   role: "exhibitor", section: "main" },
   { title: "Equipment",       href: "/equipment",        icon: ShoppingCart,    role: "exhibitor", section: "main", badge: "sale" },
   { title: "Exb Manuals",     href: "/manuals",          icon: BookOpen,        role: "exhibitor", section: "main" },
   { title: "Setup Schedule",  href: "/setup-schedule",   icon: CalendarDays,    role: "exhibitor", section: "main" },

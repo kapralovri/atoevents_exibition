@@ -45,6 +45,11 @@ class Exhibitor(Base):
     final_stand_pdf_s3_key: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     final_stand_pdf_filename: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
     final_stand_pdf_uploaded_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    final_stand_signature_s3_key: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
+    final_stand_signature_name: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    final_stand_signed_by_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    final_stand_signed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    final_stand_signed_pdf_s3_key: Mapped[Optional[str]] = mapped_column(String(512), nullable=True)
 
     section_graphics_locked: Mapped[bool] = mapped_column(Boolean, default=False)
     section_company_locked: Mapped[bool] = mapped_column(Boolean, default=False)
