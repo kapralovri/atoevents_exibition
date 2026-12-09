@@ -299,9 +299,11 @@ export default function AdminEventDetailPage() {
     }
   };
 
+  const [now] = useState(() => Date.now());
+
   const getDeadlineInfo = (deadline: string) => {
     if (!deadline) return { label: "Not set", color: "hsl(213 15% 55%)", urgent: false };
-    const diff = new Date(deadline).getTime() - Date.now();
+    const diff = new Date(deadline).getTime() - now;
     const days = Math.floor(diff / (1000 * 60 * 60 * 24));
     if (diff < 0) return { label: "Expired", color: "hsl(0 72% 51%)", urgent: true };
     if (days < 3) return { label: `${days}d left`, color: "hsl(45 96% 35%)", urgent: true };

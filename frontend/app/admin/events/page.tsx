@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   Card,
@@ -483,13 +483,15 @@ export default function AdminEventsPage() {
   // Auto-recalc deadlines when start_date changes
   useEffect(() => {
     if (!form.start_date) return;
-    setForm((prev) => ({
-      ...prev,
-      deadline_graphics_initial: addDays(prev.start_date, 90),
-      deadline_company_profile: addDays(prev.start_date, 60),
-      deadline_participants: addDays(prev.start_date, 30),
-      deadline_final_graphics: addDays(prev.start_date, 14),
-    }));
+    startTransition(() => {
+      setForm((prev) => ({
+        ...prev,
+        deadline_graphics_initial: addDays(prev.start_date, 90),
+        deadline_company_profile: addDays(prev.start_date, 60),
+        deadline_participants: addDays(prev.start_date, 30),
+        deadline_final_graphics: addDays(prev.start_date, 14),
+      }));
+    });
   }, [form.start_date]);
 
   async function loadEvents() {

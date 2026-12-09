@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { startTransition, useEffect, useState } from "react";
 import {
   Card,
   CardContent,
@@ -101,7 +101,7 @@ export default function AdminAnalyticsPage() {
 
   // Refetch analytics whenever the selected event changes
   useEffect(() => {
-    setAnalytics(null);
+    startTransition(() => setAnalytics(null));
     async function fetchAnalytics() {
       try {
         const endpoint = selectedEventId

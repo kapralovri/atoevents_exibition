@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
@@ -98,7 +98,6 @@ const formatActionLabel = (action: string) =>
 
 export default function AdminAuditLogPage() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
-  const [filteredLogs, setFilteredLogs] = useState<AuditLog[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [actionFilter, setActionFilter] = useState("All");
 
@@ -107,7 +106,6 @@ export default function AdminAuditLogPage() {
       try {
         const data = await apiFetch<AuditLog[]>("/admin/audit");
         setLogs(data);
-        setFilteredLogs(data);
       } catch (error) {
         console.error("Failed to fetch audit logs:", error);
       }
@@ -115,7 +113,7 @@ export default function AdminAuditLogPage() {
     fetchLogs();
   }, []);
 
-  useEffect(() => {
+  const filteredLogs = useMemo(() => {
     let filtered = logs;
     if (actionFilter !== "All") {
       filtered = filtered.filter((log) => log.action === actionFilter);
@@ -128,7 +126,7 @@ export default function AdminAuditLogPage() {
           log.details.toLowerCase().includes(q)
       );
     }
-    setFilteredLogs(filtered);
+    return filtered;
   }, [logs, searchQuery, actionFilter]);
 
   return (
