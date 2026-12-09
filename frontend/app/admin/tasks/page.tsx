@@ -124,7 +124,6 @@ export default function AdminTasksPage() {
     if (events.length > 0 || selectedEventId === "") {
       fetchTasks();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedEventId, events]);
 
   const taskTypeColor: Record<string, { bg: string; text: string; border: string }> = {

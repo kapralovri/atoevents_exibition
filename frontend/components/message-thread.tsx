@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   Download,
@@ -63,7 +63,9 @@ export function MessageThread({
   }, [exhibitorId]);
 
   useEffect(() => {
-    loadMessages(true);
+    startTransition(() => {
+      loadMessages(true);
+    });
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") loadMessages();
     }, 3000);

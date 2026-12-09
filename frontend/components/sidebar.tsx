@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   Calendar,
   LogOut,
@@ -81,6 +81,7 @@ export function Sidebar({
   collapsed = false,
   onCollapsedChange,
 }: SidebarProps) {
+  const router = useRouter();
   const pathname = usePathname();
   const [localCollapsed, setLocalCollapsed] = useState(collapsed);
 
@@ -92,7 +93,7 @@ export function Sidebar({
 
   const handleLogout = () => {
     localStorage.removeItem("access_token");
-    window.location.href = "/login";
+    router.push("/login");
   };
 
   const filteredItems = navItems.filter(
