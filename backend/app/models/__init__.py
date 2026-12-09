@@ -10,6 +10,7 @@ from app.models.audit import AuditLog
 from app.models.faq import FaqItem
 from app.models.change_request import ChangeRequest
 from app.models.message import Message
+from app.models.message_read import MessageRead
 
 __all__ = [
     "Base",
@@ -26,4 +27,5 @@ __all__ = [
     "FaqItem",
     "ChangeRequest",
     "Message",
+    "MessageRead",
 ]
