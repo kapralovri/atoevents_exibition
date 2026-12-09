@@ -172,7 +172,7 @@ export default function DescriptionPage() {
         setAdminComment(ex.company_admin_comment || null);
         setIsLocked(!!ex.section_company_locked);
         if (ex.stand_package) setStandPackage(ex.stand_package);
-        if (ex.tv_location) setTvLocation(ex.tv_location);
+        if (ex.tv_location) setTvLocation(ex.tv_location === "On desk" ? "On counter" : ex.tv_location);
 
         // Load company profile (logo + website)
         try {
@@ -547,7 +547,7 @@ export default function DescriptionPage() {
           </div>
 
           {/* TV Location — PRO stands only */}
-          {standPackage === "PRO" && (
+          {standPackage === "SYSTEM" && (
             <div className="space-y-1.5 pt-2" style={{ borderTop: "1px solid hsl(var(--border))" }}>
               <Label htmlFor="tv_location" className="text-sm font-medium text-foreground">
                 TV Location
@@ -571,9 +571,14 @@ export default function DescriptionPage() {
                 className="flex h-9 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
               >
                 <option value="">— Select placement —</option>
-                <option value="On desk">On desk</option>
+                <option value="On counter">On counter</option>
                 <option value="On wall">On wall</option>
               </select>
+              {tvLocation === "On wall" && (
+                <p className="text-xs text-muted-foreground">
+                  Indicate the exact wall and TV position in your final stand layout.
+                </p>
+              )}
             </div>
           )}
 

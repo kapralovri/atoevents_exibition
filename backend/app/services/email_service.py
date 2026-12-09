@@ -1,5 +1,6 @@
 import logging
 from email.message import EmailMessage
+from html import escape
 from typing import Any, Optional, List, Dict, Tuple
 
 import aiosmtplib
@@ -296,6 +297,43 @@ def render_welcome_exhibitor(
         body,
     )
     return text, html
+
+
+def render_event_access(login_url: str, event_name: str) -> Tuple[str, str]:
+    text = (
+        f"You have been given access to {event_name} in the ATO COMM Exhibitor Portal.\n\n"
+        f"Sign in with your existing password: {login_url}\n\n"
+        f"ato comm d.o.o. · Ptujska Gora 37A, 2323 Slovenia"
+    )
+    body = _body_text(
+        f"<p style='margin:0 0 12px 0;'>You have been given access to <strong>{escape(event_name)}</strong> "
+        "in the ATO COMM Exhibitor Portal.</p>"
+        "<p style='margin:0;'>Use your existing account and password to sign in.</p>"
+    ) + _cta_button(login_url, "Open the Exhibition")
+    html = _html_layout(
+        "New Exhibition Access",
+        f"Your new exhibition<br><span style='color:{_GREEN};'>is now available.</span>",
+        body,
+    )
+    return text, html
+
+
+def render_new_message_notification(login_url: str, event_name: str, company_name: str) -> Tuple[str, str, str]:
+    subject = f"New message — {company_name}"
+    text = (
+        f"You have a new message about {company_name} / {event_name}.\n\n"
+        f"Open the conversation: {login_url}\n\n"
+        f"ato comm d.o.o. · Ptujska Gora 37A, 2323 Slovenia"
+    )
+    body = _body_text(
+        f"<p style='margin:0;'>You have a new message about <strong>{escape(company_name)} / {escape(event_name)}</strong>.</p>"
+    ) + _cta_button(login_url, "Open Conversation")
+    html = _html_layout(
+        "New Message",
+        f"A new message<br><span style='color:{_GREEN};'>is waiting for you.</span>",
+        body,
+    )
+    return subject, text, html
 
 
 def render_task_status_changed(

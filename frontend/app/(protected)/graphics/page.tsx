@@ -24,6 +24,17 @@ interface GraphicElement {
   preview_url?: string;
 }
 
+interface FinalPdfInfo {
+  url: string | null;
+  filename: string | null;
+  uploaded_at: string | null;
+  signature_url: string | null;
+  signature_name: string | null;
+  signed_at: string | null;
+  signed_by_email: string | null;
+  signed_pdf_url: string | null;
+}
+
 
 const REQUIRED_FILES: Record<string, number> = { SHELL_ONLY: 2, SYSTEM: 4, BESPOKE: 1 };
 const PACKAGE_LABELS: Record<string, string>  = { SHELL_ONLY: "START", SYSTEM: "PRO", BESPOKE: "INDIVIDUAL" };
@@ -57,6 +68,10 @@ function ApproveModal({ exhibitorId, onClose, onApproved }: { exhibitorId: numbe
   const [pdfFilename, setPdfFilename] = useState<string>("");
   const [pdfLoading, setPdfLoading] = useState(true);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [signerName, setSignerName] = useState("");
+  const [hasDrawn, setHasDrawn] = useState(false);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const drawingRef = useRef(false);
 
   useEffect(() => {
     apiFetch<{ url: string | null; filename: string | null }>("/portal/me/exhibitor/final-pdf")
@@ -72,14 +87,79 @@ function ApproveModal({ exhibitorId, onClose, onApproved }: { exhibitorId: numbe
       .finally(() => setPdfLoading(false));
   }, []);
 
+  function signaturePoint(event: React.PointerEvent<HTMLCanvasElement>) {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return {
+      x: (event.clientX - rect.left) * (event.currentTarget.width / rect.width),
+      y: (event.clientY - rect.top) * (event.currentTarget.height / rect.height),
+    };
+  }
+
+  function startSignature(event: React.PointerEvent<HTMLCanvasElement>) {
+    event.preventDefault();
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    if (!canvas || !context) return;
+    canvas.setPointerCapture(event.pointerId);
+    const point = signaturePoint(event);
+    context.strokeStyle = "#102a43";
+    context.lineWidth = 5;
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    context.beginPath();
+    context.moveTo(point.x, point.y);
+    context.lineTo(point.x + 0.01, point.y + 0.01);
+    context.stroke();
+    drawingRef.current = true;
+    setHasDrawn(true);
+  }
+
+  function drawSignature(event: React.PointerEvent<HTMLCanvasElement>) {
+    if (!drawingRef.current) return;
+    event.preventDefault();
+    const context = canvasRef.current?.getContext("2d");
+    if (!context) return;
+    const point = signaturePoint(event);
+    context.lineTo(point.x, point.y);
+    context.stroke();
+  }
+
+  function stopSignature() {
+    drawingRef.current = false;
+  }
+
+  function clearSignature() {
+    const canvas = canvasRef.current;
+    canvas?.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+    setHasDrawn(false);
+  }
+
+  function useTypedSignature() {
+    const name = signerName.trim();
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext("2d");
+    if (!name || !canvas || !context) return;
+    context.clearRect(0, 0, canvas.width, canvas.height);
+    context.fillStyle = "#102a43";
+    context.font = "italic 64px cursive";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(name, canvas.width / 2, canvas.height / 2, canvas.width - 60);
+    setHasDrawn(true);
+  }
+
   async function confirmApprove() {
-    if (!signed) return;
+    if (!signed || !signerName.trim() || !hasDrawn || !canvasRef.current) return;
     setLoading(true);
     try {
       await apiFetch(`/portal/exhibitors/${exhibitorId}/graphics/approve`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ signature_accepted: true }),
+        body: JSON.stringify({
+          signature_accepted: true,
+          signature_name: signerName.trim(),
+          signature_data_url: canvasRef.current.toDataURL("image/png"),
+        }),
       });
       setStep(3);
       onApproved();
@@ -219,6 +299,58 @@ function ApproveModal({ exhibitorId, onClose, onApproved }: { exhibitorId: numbe
                 </p>
               </div>
 
+              <div className="space-y-3 mb-5">
+                <div>
+                  <label htmlFor="final-signer-name" className="block text-xs font-semibold mb-2" style={{ color: "hsl(210 30% 80%)" }}>
+                    Full name of the authorized person
+                  </label>
+                  <input
+                    id="final-signer-name"
+                    value={signerName}
+                    onChange={(event) => setSignerName(event.target.value)}
+                    maxLength={256}
+                    autoComplete="name"
+                    className="w-full min-h-11 rounded-xl px-3 text-base sm:text-sm outline-none"
+                    style={{ background: "hsl(209 65% 10% / 0.7)", border: "1px solid hsl(209 65% 28% / 0.45)", color: "white" }}
+                    placeholder="First and last name"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-2">
+                    <span className="text-xs font-semibold" style={{ color: "hsl(210 30% 80%)" }}>Signature</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={useTypedSignature}
+                        disabled={!signerName.trim()}
+                        className="min-h-11 px-3 text-xs font-medium disabled:opacity-40"
+                        style={{ color: "hsl(154 80% 65%)" }}
+                      >
+                        Use typed name
+                      </button>
+                      <button type="button" onClick={clearSignature} className="min-h-11 px-3 text-xs font-medium" style={{ color: "hsl(210 30% 65%)" }}>
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+                  <canvas
+                    ref={canvasRef}
+                    width={900}
+                    height={240}
+                    aria-label="Draw your signature with a mouse, stylus or finger"
+                    onPointerDown={startSignature}
+                    onPointerMove={drawSignature}
+                    onPointerUp={stopSignature}
+                    onPointerCancel={stopSignature}
+                    className="w-full h-40 rounded-xl bg-white cursor-crosshair touch-none"
+                    style={{ border: "1px solid hsl(209 65% 28% / 0.4)" }}
+                  />
+                  <p className="text-[11px] mt-2" style={{ color: "hsl(210 30% 55%)" }}>
+                    Draw with a mouse, stylus or finger, or use the typed-name option. The signature is stored with this exact PDF.
+                  </p>
+                </div>
+              </div>
+
               {/* Signature checkbox */}
               <label
                 className="flex items-start gap-3 rounded-xl p-4 cursor-pointer mb-5"
@@ -246,12 +378,12 @@ function ApproveModal({ exhibitorId, onClose, onApproved }: { exhibitorId: numbe
                 </button>
                 <button
                   onClick={confirmApprove}
-                  disabled={!signed || loading}
+                  disabled={!signed || !signerName.trim() || !hasDrawn || loading}
                   className="flex-1 h-10 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition-opacity"
                   style={{
-                    background: signed ? "linear-gradient(135deg, hsl(154 100% 42%), hsl(154 80% 36%))" : "hsl(209 65% 21% / 0.4)",
-                    color: signed ? "hsl(209 65% 10%)" : "hsl(210 30% 40%)",
-                    cursor: signed ? "pointer" : "not-allowed",
+                    background: signed && signerName.trim() && hasDrawn ? "linear-gradient(135deg, hsl(154 100% 42%), hsl(154 80% 36%))" : "hsl(209 65% 21% / 0.4)",
+                    color: signed && signerName.trim() && hasDrawn ? "hsl(209 65% 10%)" : "hsl(210 30% 40%)",
+                    cursor: signed && signerName.trim() && hasDrawn ? "pointer" : "not-allowed",
                   }}
                 >
                   {loading
@@ -274,7 +406,7 @@ function ApproveModal({ exhibitorId, onClose, onApproved }: { exhibitorId: numbe
               </div>
               <h3 className="text-base font-semibold text-white mb-2">Graphics Approved!</h3>
               <p className="text-sm" style={{ color: "hsl(210 25% 60%)" }}>
-                Your graphics have been approved and locked. ATO COMM will send a confirmation email with your stand visualization PDF.
+                Your final stand layout and signature are saved together in the portal. The signed version remains available for review.
               </p>
               <button
                 onClick={onClose}
@@ -514,6 +646,8 @@ export default function GraphicsPage() {
   const [exhibitorId, setExhibitorId] = useState<number | null>(null);
   const [graphicsLocked, setGraphicsLocked] = useState(false);
   const [finalPdfReady, setFinalPdfReady] = useState(false);
+  const [finalPdfInfo, setFinalPdfInfo] = useState<FinalPdfInfo | null>(null);
+  const [technicalRequirements, setTechnicalRequirements] = useState<{ title: string | null; filename: string | null; download_url: string | null } | null>(null);
 
   // modals
   const [showApprove, setShowApprove]     = useState(false);
@@ -527,9 +661,13 @@ export default function GraphicsPage() {
 
   const reloadFinalPdf = async () => {
     try {
-      const res = await apiFetch<{ url: string | null }>("/portal/me/exhibitor/final-pdf");
+      const res = await apiFetch<FinalPdfInfo>("/portal/me/exhibitor/final-pdf");
+      setFinalPdfInfo(res);
       setFinalPdfReady(!!res.url);
-    } catch { setFinalPdfReady(false); }
+    } catch {
+      setFinalPdfInfo(null);
+      setFinalPdfReady(false);
+    }
   };
 
   useEffect(() => {
@@ -544,7 +682,12 @@ export default function GraphicsPage() {
         // Lock uploads only if admin explicitly locked OR all graphics approved
         const statusLocked = ["APPROVED"].includes((ex.graphics_status ?? "").toUpperCase());
         setGraphicsLocked((ex.locks?.graphics ?? false) || statusLocked);
-        await reloadFinalPdf();
+        await Promise.all([
+          reloadFinalPdf(),
+          apiFetch<{ title: string | null; filename: string | null; download_url: string | null }>("/portal/me/exhibitor/technical-requirements")
+            .then(setTechnicalRequirements)
+            .catch(() => setTechnicalRequirements(null)),
+        ]);
       } catch {}
     }
     fetchAll();
@@ -594,7 +737,7 @@ export default function GraphicsPage() {
 
   const handleApproved = async () => {
     setGraphicsLocked(true);
-    await reload();
+    await Promise.all([reload(), reloadFinalPdf()]);
   };
 
   const needsUpload = (el: GraphicElement) => el.status === "not_uploaded" || el.status === "revision";
@@ -616,7 +759,19 @@ export default function GraphicsPage() {
           <h1 className="page-title">Graphics</h1>
           <p className="page-description">Upload TIFF or PDF files for each booth element · max 500 MB each</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          {technicalRequirements?.download_url && (
+            <a
+              href={technicalRequirements.download_url}
+              target="_blank"
+              rel="noreferrer"
+              className="min-h-11 inline-flex items-center gap-2 rounded-xl px-4 text-sm font-semibold"
+              style={{ background: "hsl(209 65% 21% / 0.08)", color: "hsl(209 65% 28%)", border: "1px solid hsl(209 65% 21% / 0.14)" }}
+            >
+              <Download className="h-4 w-4" />
+              Download technical requirements
+            </a>
+          )}
           <div
             className="flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold"
             style={{ background: "hsl(154 80% 94%)", color: "hsl(154 60% 28%)", border: "1px solid hsl(154 60% 82%)" }}
@@ -632,8 +787,8 @@ export default function GraphicsPage() {
         style={{ background: "hsl(209 65% 21% / 0.06)", border: "1px solid hsl(209 65% 21% / 0.12)" }}>
         <Info className="h-4 w-4 mt-0.5 shrink-0" style={{ color: "hsl(209 65% 38%)" }} />
         <p style={{ color: "hsl(209 50% 30%)" }}>
-          <strong>Accepted formats:</strong> TIFF / TIF · JPG / JPEG · PDF · DPI 75–100 · Files are validated automatically after upload.
-          If revision is requested, re-upload your corrected file.
+          <strong>Accepted formats:</strong> TIFF / TIF · JPG / JPEG · PDF · max 500 MB per file.
+          Follow the technical requirements for your stand configuration. ATO COMM reviews all files manually; if revision is requested, re-upload your corrected file.
         </p>
       </div>
 
@@ -646,7 +801,9 @@ export default function GraphicsPage() {
             <div>
               <p className="text-sm font-semibold" style={{ color: "hsl(154 60% 22%)" }}>Graphics approved &amp; locked</p>
               <p className="text-xs mt-0.5" style={{ color: "hsl(154 50% 35%)" }}>
-                Your stand visualization PDF will be sent by ATO COMM once production is confirmed.
+                {finalPdfInfo?.signed_at
+                  ? `Signed by ${finalPdfInfo.signature_name} on ${new Date(finalPdfInfo.signed_at).toLocaleString("en-GB")}.`
+                  : "Your final stand layout is approved and locked."}
               </p>
             </div>
           </div>

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/sidebar";
 import { OnboardingModal } from "@/components/onboarding-modal";
-import { apiFetch } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
 
 interface ExhibitorInfo {
   id: number;
@@ -20,6 +20,7 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
   const [collapsed, setCollapsed] = useState(false);
   const [exhibitorInfo, setExhibitorInfo] = useState<ExhibitorInfo | null>(null);
   const [showOnboarding, setShowOnboarding] = useState(false);
+  const [authError, setAuthError] = useState(false);
 
   useEffect(() => {
     async function checkAuth() {
@@ -39,13 +40,36 @@ export default function ProtectedLayout({ children }: { children: React.ReactNod
             if (ex.needs_manual_modal) setShowOnboarding(true);
           } catch {}
         }
-      } catch {
-        localStorage.removeItem("access_token");
-        router.push("/login");
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          localStorage.removeItem("access_token");
+          router.push("/login");
+        } else {
+          setAuthError(true);
+        }
       }
     }
     checkAuth();
   }, [router]);
+
+  if (authError) {
+    return (
+      <div className="flex h-screen items-center justify-center scene-light px-6">
+        <div className="text-center">
+          <p className="text-sm font-semibold text-foreground">Unable to verify your session</p>
+          <p className="text-sm text-muted-foreground mt-2">Check your connection and try again.</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-4 min-h-11 rounded-lg px-4 text-sm font-semibold"
+            style={{ background: "hsl(209 65% 21% / 0.08)", color: "hsl(209 65% 28%)" }}
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!userRole) {
     return (

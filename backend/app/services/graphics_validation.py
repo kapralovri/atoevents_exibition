@@ -209,15 +209,6 @@ def validate_tiff_from_path(path: str, slot: GraphicSlot) -> tuple[bool, str, di
             if too_large:
                 return False, too_large, {"width_px": w, "height_px": h}
 
-            # Only reject if DPI is explicitly set AND outside the allowed range.
-            dpi_known = dpi_x is not None and dpi_y is not None and dpi_x > 1 and dpi_y > 1
-            if dpi_known and (dpi_x < 75 or dpi_x > 100 or dpi_y < 75 or dpi_y > 100):
-                return (
-                    False,
-                    f"DPI must be between 75 and 100 (got {dpi_x:.1f}×{dpi_y:.1f}).",
-                    {"width_px": w, "height_px": h, "dpi_x": dpi_x, "dpi_y": dpi_y},
-                )
-
             wmin, wmax, hmin, hmax = expected_pixel_range(slot.width_mm, slot.height_mm)
             tol = slot.tolerance_pct / 100.0
             w_ok = wmin * (1 - tol) <= w <= wmax * (1 + tol)

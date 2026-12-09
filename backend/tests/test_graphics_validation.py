@@ -95,6 +95,13 @@ def test_print_size_banner_is_not_rejected_by_pillow_bomb_limit():
     assert Image.MAX_IMAGE_PIXELS == settings.graphics_max_pixels
 
 
+def test_nonstandard_dpi_is_accepted_for_manual_review(tmp_path):
+    path = _tiff(tmp_path / "print-300dpi.tif", (400, 300), dpi=(300, 300))
+    ok, _, meta = gv.validate_tiff_from_path(path, SLOT)
+    assert ok
+    assert (meta["dpi_x"], meta["dpi_y"]) == (300, 300)
+
+
 def test_oversized_raster_rejected_before_decoding(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "graphics_max_pixels", 10_000)
     path = _tiff(tmp_path / "huge.tif", (200, 200))

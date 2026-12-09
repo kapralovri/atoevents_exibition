@@ -134,8 +134,21 @@ def presign_get(key: str, expires_in: int = 3600) -> str:
     )
 
 
+def presign_download(key: str, filename: str) -> str:
+    safe = filename.replace("\r", "_").replace("\n", "_").replace('"', "_")[:200]
+    return _presign_client().generate_presigned_url(
+        "get_object",
+        Params={
+            "Bucket": settings.s3_bucket,
+            "Key": key,
+            "ResponseContentDisposition": f'attachment; filename="{safe}"',
+            "ResponseContentType": "application/octet-stream",
+        },
+        ExpiresIn=3600,
+    )
+
+
 def public_or_presigned_url(key: str) -> str:
-    base = settings.s3_public_endpoint_url or settings.s3_endpoint_url
     return presign_get(key)
 
 

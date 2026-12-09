@@ -39,6 +39,7 @@ import {
   Video,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
+import { MessageThread } from "@/components/message-thread";
 import { toast } from "sonner";
 
 interface Participant {
@@ -61,6 +62,7 @@ interface Exhibitor {
   stand_configuration?: string;
   area_m2?: number;
   stand_inventory_id?: string;
+  tv_location?: string | null;
   event_id?: number;
   overall_status: string;
   graphics_status: string;
@@ -87,6 +89,17 @@ interface GraphicElement {
   uploaded_at?: string;
   admin_comment?: string;
   download_url?: string;
+}
+
+interface FinalPdfInfo {
+  url: string | null;
+  filename: string | null;
+  uploaded_at: string | null;
+  signature_url: string | null;
+  signature_name: string | null;
+  signed_at: string | null;
+  signed_by_email: string | null;
+  signed_pdf_url: string | null;
 }
 
 const formatFileSize = (bytes?: number) => {
@@ -148,13 +161,22 @@ export default function AdminExhibitorDetailPage() {
   const participantGridTemplate = `${participantColWidths.name}px ${participantColWidths.title}px ${participantColWidths.email}px ${participantColWidths.badge}px`;
 
   // Final stand PDF (admin uploads)
-  const [finalPdf, setFinalPdf] = useState<{ url: string | null; filename: string | null; uploaded_at: string | null }>({ url: null, filename: null, uploaded_at: null });
+  const [finalPdf, setFinalPdf] = useState<FinalPdfInfo>({
+    url: null,
+    filename: null,
+    uploaded_at: null,
+    signature_url: null,
+    signature_name: null,
+    signed_at: null,
+    signed_by_email: null,
+    signed_pdf_url: null,
+  });
   const [finalPdfUploading, setFinalPdfUploading] = useState(false);
   const [finalPdfProgress, setFinalPdfProgress] = useState(0);
 
   const refreshFinalPdf = async () => {
     try {
-      const data = await apiFetch<{ url: string | null; filename: string | null; uploaded_at: string | null }>(
+      const data = await apiFetch<FinalPdfInfo>(
         `/admin/exhibitors/${exhibitorId}/final-pdf`
       );
       setFinalPdf(data);
@@ -450,6 +472,7 @@ export default function AdminExhibitorDetailPage() {
       value: exhibitor.gdpr_accepted ? "Accepted" : "Pending",
       color: exhibitor.gdpr_accepted ? "hsl(154 60% 35%)" : "hsl(45 80% 30%)",
     },
+    ...(exhibitor.tv_location ? [{ icon: CheckCircle2, label: "TV", value: exhibitor.tv_location }] : []),
   ];
 
   return (
@@ -1041,6 +1064,46 @@ export default function AdminExhibitorDetailPage() {
                   </a>
                 </div>
               )}
+              {finalPdf.signature_url && (
+                <div
+                  className="rounded-xl p-4 space-y-3"
+                  style={{ background: "hsl(154 80% 96%)", border: "1px solid hsl(154 60% 78%)" }}
+                >
+                  <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: "hsl(154 60% 24%)" }}>
+                    <ShieldCheck className="h-4 w-4" />
+                    Final layout signed by the exhibitor
+                  </div>
+                  <div
+                    role="img"
+                    aria-label={`Signature of ${finalPdf.signature_name ?? "the exhibitor"}`}
+                    className="h-28 rounded-lg bg-white"
+                    style={{
+                      backgroundImage: `url(${finalPdf.signature_url})`,
+                      backgroundPosition: "center",
+                      backgroundRepeat: "no-repeat",
+                      backgroundSize: "contain",
+                      border: "1px solid hsl(154 60% 82%)",
+                    }}
+                  />
+                  <div className="text-xs" style={{ color: "hsl(154 50% 32%)" }}>
+                    <p className="font-semibold">{finalPdf.signature_name}</p>
+                    {finalPdf.signed_by_email && <p>{finalPdf.signed_by_email}</p>}
+                    {finalPdf.signed_at && <p>Signed {new Date(finalPdf.signed_at).toLocaleString("en-GB")}</p>}
+                  </div>
+                  {(finalPdf.signed_pdf_url || finalPdf.url) && (
+                    <a
+                      href={finalPdf.signed_pdf_url || finalPdf.url || undefined}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="min-h-11 inline-flex items-center gap-2 rounded-lg px-3 text-xs font-semibold"
+                      style={{ background: "hsl(154 60% 28%)", color: "white" }}
+                    >
+                      <FileText className="h-4 w-4" />
+                      Open the exact signed layout
+                    </a>
+                  )}
+                </div>
+              )}
               <div>
                 <input
                   type="file"
@@ -1092,6 +1155,8 @@ export default function AdminExhibitorDetailPage() {
               </div>
             </CardContent>
           </Card>
+
+          <MessageThread exhibitorId={Number(exhibitorId)} currentRole="admin" />
 
           {/* ── Description review ───────────────────────────────── */}
           {(descStatus === "under_review" ||

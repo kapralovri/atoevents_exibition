@@ -3,13 +3,14 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/sidebar";
-import { apiFetch } from "@/lib/api";
+import { ApiError, apiFetch } from "@/lib/api";
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [ready, setReady] = useState(false);
   const [userEmail, setUserEmail] = useState("");
   const [collapsed, setCollapsed] = useState(false);
+  const [authError, setAuthError] = useState(false);
 
   useEffect(() => {
     async function checkAuth() {
@@ -20,13 +21,36 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         if (me.role !== "admin") { router.push("/dashboard"); return; }
         setUserEmail(me.email);
         setReady(true);
-      } catch {
-        localStorage.removeItem("access_token");
-        router.push("/login");
+      } catch (error) {
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          localStorage.removeItem("access_token");
+          router.push("/login");
+        } else {
+          setAuthError(true);
+        }
       }
     }
     checkAuth();
   }, [router]);
+
+  if (authError) {
+    return (
+      <div className="flex h-screen items-center justify-center px-6" style={{ background: "hsl(213 25% 97%)" }}>
+        <div className="text-center">
+          <p className="text-sm font-semibold text-foreground">Unable to verify your session</p>
+          <p className="text-sm text-muted-foreground mt-2">Check your connection and try again.</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-4 min-h-11 rounded-lg px-4 text-sm font-semibold"
+            style={{ background: "hsl(209 65% 21% / 0.08)", color: "hsl(209 65% 28%)" }}
+          >
+            Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!ready) {
     return (

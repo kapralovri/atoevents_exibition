@@ -44,6 +44,14 @@ interface AvailabilityItem extends StandInventoryItem {
   backdrop_url?: string | null;
 }
 
+interface EventDocument {
+  doc_type: string;
+  title: string;
+  original_filename?: string;
+  stand_inventory_id?: string | null;
+  download_url?: string;
+}
+
 interface Manager {
   id: number;
   email: string;
@@ -168,6 +176,10 @@ export default function EventSettingsPage() {
   const [backdropStatus, setBackdropStatus] = useState<Record<string, "idle" | "uploading" | "done" | "error">>({});
   const backdropInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
 
+  const [technicalDocs, setTechnicalDocs] = useState<Record<string, EventDocument>>({});
+  const [technicalStatus, setTechnicalStatus] = useState<Record<string, "idle" | "uploading" | "done" | "error">>({});
+  const technicalInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
   // PDF arrival schedule
   const pdfInputRef = useRef<HTMLInputElement>(null);
   const [pdfUploading, setPdfUploading] = useState(false);
@@ -184,7 +196,7 @@ export default function EventSettingsPage() {
     Promise.all([
       apiFetch<Record<string, unknown>>(`/admin/events/${eventId}`),
       apiFetch<AvailabilityItem[]>(`/admin/events/${eventId}/stand-availability`).catch(() => []),
-      apiFetch<Array<{ doc_type: string; title: string; original_filename?: string }>>(`/admin/events/${eventId}/documents`).catch(() => []),
+      apiFetch<EventDocument[]>(`/admin/events/${eventId}/documents`).catch(() => []),
       apiFetch<Manager[]>(`/admin/managers`).catch(() => []),
     ]).then(([ev, avail, docs, mgrs]) => {
       const d = (k: string) => ((ev[k] as string) || "");
@@ -205,9 +217,15 @@ export default function EventSettingsPage() {
       });
       setManagers((mgrs as Manager[]).filter((m) => m.is_active));
       setAvailability(avail as AvailabilityItem[]);
-      const schedule = (docs as Array<{ doc_type: string; title: string; original_filename?: string }>)
-        .find((d) => d.doc_type === "setup_schedule");
+      const schedule = docs.find((d) => d.doc_type === "setup_schedule");
       if (schedule) setPdfDoc({ title: schedule.title, filename: schedule.original_filename });
+      const requirements: Record<string, EventDocument> = {};
+      docs.forEach((doc) => {
+        if (doc.doc_type === "technical_requirements" && doc.stand_inventory_id && !requirements[doc.stand_inventory_id]) {
+          requirements[doc.stand_inventory_id] = doc;
+        }
+      });
+      setTechnicalDocs(requirements);
     }).catch(() => toast.error("Failed to load event settings"));
   }, [eventId]);
 
@@ -320,6 +338,71 @@ export default function EventSettingsPage() {
       toast.error(err instanceof Error ? err.message : "PDF upload failed");
     } finally {
       setPdfUploading(false);
+    }
+  }
+
+  async function handleTechnicalUpload(item: StandInventoryItem, file: File) {
+    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+      toast.error("Technical requirements must be a PDF");
+      return;
+    }
+    setTechnicalStatus((status) => ({ ...status, [item.id]: "uploading" }));
+    const title = `Technical Requirements — ${PKG_LABELS[item.package] ?? item.package} ${item.area_m2}m² ${CFG_LABELS[item.configuration] ?? item.configuration}`;
+    try {
+      const upload = await apiFetch<{
+        upload_url: string;
+        s3_key: string;
+        doc_type: string;
+        title: string;
+        version_label: string;
+        stand_inventory_id: string;
+        original_filename: string;
+      }>(`/admin/events/${eventId}/documents/presign`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          doc_type: "technical_requirements",
+          title,
+          version_label: "1.0",
+          content_type: "application/pdf",
+          stand_inventory_id: item.id,
+          original_filename: file.name,
+        }),
+      });
+      const response = await fetch(upload.upload_url, {
+        method: "PUT",
+        headers: { "Content-Type": "application/pdf" },
+        body: file,
+      });
+      if (!response.ok) throw new Error("File upload failed");
+      await apiFetch(`/admin/events/${eventId}/documents/complete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          s3_key: upload.s3_key,
+          doc_type: upload.doc_type,
+          title: upload.title,
+          version_label: upload.version_label,
+          stand_inventory_id: upload.stand_inventory_id,
+          original_filename: upload.original_filename,
+        }),
+      });
+      const documents = await apiFetch<EventDocument[]>(`/admin/events/${eventId}/documents`);
+      const saved = [...documents].reverse().find((doc) => doc.doc_type === "technical_requirements" && doc.stand_inventory_id === item.id);
+      setTechnicalDocs((docs) => ({
+        ...docs,
+        [item.id]: saved ?? {
+          doc_type: "technical_requirements",
+          title,
+          original_filename: file.name,
+          stand_inventory_id: item.id,
+        },
+      }));
+      setTechnicalStatus((status) => ({ ...status, [item.id]: "done" }));
+      toast.success("Technical requirements uploaded");
+    } catch (error) {
+      setTechnicalStatus((status) => ({ ...status, [item.id]: "error" }));
+      toast.error(error instanceof Error ? error.message : "Technical requirements upload failed");
     }
   }
 
@@ -613,7 +696,7 @@ export default function EventSettingsPage() {
                 <table className="w-full text-sm border-collapse">
                   <thead>
                     <tr style={{ borderBottom: "1px solid hsl(213 20% 88%)" }}>
-                      {["Package", "Area m²", "Configuration", "Total", "Booked", "Free", "Backdrop", ""].map((h) => (
+                      {["Package", "Area m²", "Configuration", "Total", "Booked", "Free", "Backdrop", "Tech. requirements", ""].map((h) => (
                         <th key={h} className="text-left text-xs font-semibold uppercase tracking-wide px-3 py-2"
                           style={{ color: "hsl(213 20% 48%)" }}>{h}</th>
                       ))}
@@ -623,6 +706,7 @@ export default function EventSettingsPage() {
                     {form.stand_inventory.map((item) => {
                       const av = avMap[item.id];
                       const bkStatus = backdropStatus[item.id] ?? (av?.backdrop_url ? "done" : "idle");
+                      const techStatus = technicalStatus[item.id] ?? (technicalDocs[item.id] ? "done" : "idle");
                       return (
                         <tr key={item.id}
                           style={{ borderBottom: "1px solid hsl(213 20% 93%)" }}
@@ -690,6 +774,50 @@ export default function EventSettingsPage() {
                                 <Upload className="h-3 w-3" />
                                 Upload
                               </button>
+                            )}
+                          </td>
+                          {/* Technical requirements */}
+                          <td className="px-3 py-2.5">
+                            <input
+                              type="file"
+                              accept=".pdf,application/pdf"
+                              ref={(el) => { technicalInputRefs.current[item.id] = el; }}
+                              className="hidden"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                if (f) handleTechnicalUpload(item, f);
+                                if (e.target) e.target.value = "";
+                              }}
+                            />
+                            {techStatus === "uploading" ? (
+                              <span className="flex items-center gap-1 text-xs text-blue-500 whitespace-nowrap">
+                                <Loader2 className="h-3 w-3 animate-spin" /> Uploading…
+                              </span>
+                            ) : (
+                              <div className="flex items-center gap-2">
+                                {technicalDocs[item.id]?.download_url && (
+                                  <a
+                                    href={technicalDocs[item.id].download_url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="h-9 w-9 rounded-lg flex items-center justify-center hover:bg-muted"
+                                    style={{ color: "hsl(209 65% 38%)" }}
+                                    title={technicalDocs[item.id].original_filename || "Download technical requirements"}
+                                    aria-label="Download technical requirements"
+                                  >
+                                    <FileText className="h-4 w-4" />
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => technicalInputRefs.current[item.id]?.click()}
+                                  className="min-h-9 flex items-center gap-1.5 text-xs font-medium whitespace-nowrap"
+                                  style={{ color: technicalDocs[item.id] ? "hsl(154 60% 30%)" : "hsl(209 65% 38%)" }}
+                                >
+                                  {technicalDocs[item.id] ? <CheckCircle2 className="h-3.5 w-3.5" /> : <Upload className="h-3 w-3" />}
+                                  {technicalDocs[item.id] ? "Replace PDF" : "Upload PDF"}
+                                </button>
+                              </div>
                             )}
                           </td>
                           {/* Delete */}
@@ -786,7 +914,7 @@ export default function EventSettingsPage() {
             )}
 
             <p className="text-xs text-muted-foreground">
-              Edit <strong>Total</strong> inline. Upload a backdrop image per configuration for the zone preview editor.
+              Edit <strong>Total</strong> inline. Upload a backdrop image and a separate technical requirements PDF for each configuration.
               Booked / Free counts update after saving.
             </p>
           </SectionCard>

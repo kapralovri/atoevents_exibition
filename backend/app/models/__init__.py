@@ -9,6 +9,7 @@ from app.models.equipment import EquipmentOrder, EquipmentLineItem
 from app.models.audit import AuditLog
 from app.models.faq import FaqItem
 from app.models.change_request import ChangeRequest
+from app.models.message import Message
 
 __all__ = [
     "Base",
@@ -24,4 +25,5 @@ __all__ = [
     "AuditLog",
     "FaqItem",
     "ChangeRequest",
+    "Message",
 ]

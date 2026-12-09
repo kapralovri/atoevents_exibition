@@ -10,6 +10,7 @@ from app.config import settings
 from app.core.login_bruteforce import login_guard
 from app.core.rate_limit import SlidingWindowLimiter, client_ip, retry_after_seconds
 from app.core.security import create_access_token, hash_password, verify_password
+from app.models.exhibitor import Exhibitor
 from app.models.user import User
 from app.schemas.auth import ChangePasswordRequest, LoginRequest, TokenResponse
 from app.services.email_service import render_password_changed, send_email
@@ -51,6 +52,11 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)) -
             login_guard.register_failure(email)
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
     login_guard.reset(email)
+    db.query(Exhibitor).filter(Exhibitor.user_id == user.id).update(
+        {Exhibitor.manual_defer_until_next_login: False},
+        synchronize_session=False,
+    )
+    db.commit()
     token = create_access_token(subject=user.email, extra={"role": user.role, "uid": user.id})
     return TokenResponse(access_token=token)
 

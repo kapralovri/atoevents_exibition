@@ -107,6 +107,8 @@ class MultipartCompleteBody(BaseModel):
 
 class GraphicApproveBody(BaseModel):
     signature_accepted: bool = True
+    signature_name: str = Field(min_length=2, max_length=256)
+    signature_data_url: str = Field(min_length=32, max_length=3_000_000)
 
 
 class ChangeRequestBody(BaseModel):
