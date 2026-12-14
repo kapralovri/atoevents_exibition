@@ -125,3 +125,27 @@ def test_heavy_image_slot_is_exclusive():
                 pass
     with gv.heavy_image_slot(timeout=0.3):  # released after the first exits
         pass
+
+
+@pytest.mark.parametrize("extension", [".ai", ".zip"])
+def test_ai_and_zip_are_accepted_for_manual_review(tmp_path, extension):
+    path = tmp_path / f"source{extension}"
+    path.write_bytes(b"Source file for manual review")
+    ok, msg, _ = gv.validate_graphic_from_path(str(path), SLOT)
+    assert ok
+    assert msg == ""
+
+
+def test_graphics_upload_limit_is_2000_mb():
+    assert settings.max_upload_bytes == 2000 * 1024 * 1024
+
+
+def test_ai_and_zip_content_types_are_allowed_for_presigned_uploads():
+    from app.api.routes.portal import _ALLOWED_GRAPHICS_MIME
+
+    assert {
+        "application/postscript",
+        "application/illustrator",
+        "application/zip",
+        "application/x-zip-compressed",
+    } <= _ALLOWED_GRAPHICS_MIME

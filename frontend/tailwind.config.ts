@@ -59,6 +59,10 @@ const config: Config = {
         sans: ["var(--font-geist)", "system-ui", "sans-serif"],
         mono: ["var(--font-geist-mono)", "ui-monospace", "monospace"],
       },
+      fontSize: {
+        xs: ["1.0rem", { lineHeight: "1.2rem" }],
+        sm: ["1.0rem", { lineHeight: "1.25rem" }],
+      },
       keyframes: {
         "fade-in": {
           "0%": { opacity: "0", transform: "translateY(10px)" },

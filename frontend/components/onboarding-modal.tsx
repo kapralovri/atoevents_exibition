@@ -12,7 +12,7 @@ interface OnboardingModalProps {
 }
 
 const TASKS = [
-  { icon: Image,    label: "Upload booth graphics",        desc: "TIFF, JPG or PDF files for each stand element — reviewed manually" },
+  { icon: Image,    label: "Upload booth graphics",        desc: "TIFF, JPG, PDF, AI or ZIP files for each stand element — reviewed manually" },
   { icon: FileText, label: "Company description",          desc: "Up to 1 000 characters for the exhibition catalogue" },
   { icon: Users,    label: "Participant list",             desc: "Register your team and badge types (Complimentary / Additional)" },
 ];
@@ -43,11 +43,11 @@ export function OnboardingModal({ exhibitorId, companyName, onClose }: Onboardin
   return (
     /* backdrop */
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto p-4"
       style={{ background: "rgba(8, 14, 26, 0.78)", backdropFilter: "blur(4px)" }}
     >
       <div
-        className="relative w-full max-w-lg rounded-2xl overflow-hidden animate-fade-up"
+        className="relative w-full max-w-lg max-h-[calc(100dvh-2rem)] rounded-2xl overflow-y-auto animate-fade-up"
         style={{
           background: "hsl(209 65% 14%)",
           border: "1px solid hsl(209 65% 28% / 0.4)",
@@ -89,7 +89,7 @@ export function OnboardingModal({ exhibitorId, companyName, onClose }: Onboardin
               <h2 className="text-base font-semibold text-white leading-tight">
                 Welcome, {companyName}!
               </h2>
-              <p className="text-xs mt-0.5" style={{ color: "hsl(210 30% 55%)" }}>
+              <p className="text-xs mt-0.5" style={{ color: "hsl(210 30% 60%)" }}>
                 Exhibitor Portal — Getting Started
               </p>
             </div>
@@ -134,7 +134,7 @@ export function OnboardingModal({ exhibitorId, companyName, onClose }: Onboardin
           <button
             onClick={() => ack(true)}
             disabled={isLoading}
-            className="flex-1 h-10 rounded-xl flex items-center justify-center gap-2 text-sm font-semibold transition-all duration-150"
+            className="flex-1 min-h-10 py-2 rounded-xl flex items-center justify-center gap-2 text-sm font-semibold transition-all duration-150"
             style={{
               background: "linear-gradient(135deg, hsl(154 100% 42%), hsl(154 80% 36%))",
               color: "hsl(209 65% 10%)",
@@ -156,7 +156,7 @@ export function OnboardingModal({ exhibitorId, companyName, onClose }: Onboardin
           <button
             onClick={() => ack(false)}
             disabled={isLoading}
-            className="h-10 px-4 rounded-xl flex items-center gap-2 text-sm font-medium transition-colors"
+            className="min-h-10 px-4 py-2 rounded-xl flex items-center justify-center gap-2 text-sm font-medium transition-colors"
             style={{
               background: "hsl(209 65% 21% / 0.4)",
               color: "hsl(210 30% 62%)",

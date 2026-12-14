@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     smtp_from: str = "noreply@atocomm.eu"
     admin_notify_email: str = "admin@atocomm.eu"
 
-    max_upload_bytes: int = 500 * 1024 * 1024
+    max_upload_bytes: int = 2000 * 1024 * 1024
     preview_max_bytes: int = 1024 * 1024
     # Graphics processing memory guards (see services/graphics_validation.py)
     preview_max_side_px: int = 4096           # long side of generated previews

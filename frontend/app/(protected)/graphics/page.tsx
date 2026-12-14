@@ -38,6 +38,8 @@ interface FinalPdfInfo {
 
 const REQUIRED_FILES: Record<string, number> = { SHELL_ONLY: 2, SYSTEM: 4, BESPOKE: 1 };
 const PACKAGE_LABELS: Record<string, string>  = { SHELL_ONLY: "START", SYSTEM: "PRO", BESPOKE: "INDIVIDUAL" };
+const MAX_GRAPHICS_UPLOAD_BYTES = 2000 * 1024 * 1024;
+const GRAPHICS_FILE_ACCEPT = ".tiff,.tif,.pdf,.jpg,.jpeg,.ai,.zip";
 
 const fmt = (bytes?: number) => {
   if (!bytes) return "N/A";
@@ -694,11 +696,11 @@ export default function GraphicsPage() {
   }, []);
 
   const handleFileUpload = async (elementId: string, file: File) => {
-    if (!file.name.toLowerCase().match(/\.(tiff?|tif|pdf|jpe?g|jpg)$/)) {
-      toast.error("Only TIFF, JPG or PDF files are accepted"); return;
+    if (!file.name.toLowerCase().match(/\.(tiff?|pdf|jpe?g|ai|zip)$/)) {
+      toast.error("Only TIFF, JPG, PDF, AI or ZIP files are accepted"); return;
     }
-    if (file.size > 500 * 1024 * 1024) {
-      toast.error("File size exceeds the 500 MB limit"); return;
+    if (file.size > MAX_GRAPHICS_UPLOAD_BYTES) {
+      toast.error("File size exceeds the 2000 MB limit"); return;
     }
     setUploading(elementId);
     setUploadingFile(file);
@@ -757,7 +759,7 @@ export default function GraphicsPage() {
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <h1 className="page-title">Graphics</h1>
-          <p className="page-description">Upload TIFF or PDF files for each booth element · max 500 MB each</p>
+          <p className="page-description">Upload TIFF, JPG, PDF, AI or ZIP files for each booth element · max 2000 MB each</p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           {technicalRequirements?.download_url && (
@@ -787,7 +789,7 @@ export default function GraphicsPage() {
         style={{ background: "hsl(209 65% 21% / 0.06)", border: "1px solid hsl(209 65% 21% / 0.12)" }}>
         <Info className="h-4 w-4 mt-0.5 shrink-0" style={{ color: "hsl(209 65% 38%)" }} />
         <p style={{ color: "hsl(209 50% 30%)" }}>
-          <strong>Accepted formats:</strong> TIFF / TIF · JPG / JPEG · PDF · max 500 MB per file.
+          <strong>Accepted formats:</strong> TIFF / TIF · JPG / JPEG · PDF · AI / ZIP · max 2000 MB per file.
           Follow the technical requirements for your stand configuration. ATO COMM reviews all files manually; if revision is requested, re-upload your corrected file.
         </p>
       </div>
@@ -981,7 +983,7 @@ export default function GraphicsPage() {
 
                 {canUpload && (
                   <div>
-                    <input type="file" id={`file-${element.id}`} className="hidden" accept=".tiff,.tif,.pdf,.jpg,.jpeg"
+                    <input type="file" id={`file-${element.id}`} className="hidden" accept={GRAPHICS_FILE_ACCEPT}
                       disabled={isUploading}
                       onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFileUpload(element.id, f); }}
                     />
@@ -1022,7 +1024,7 @@ export default function GraphicsPage() {
                             <p className="text-sm font-semibold text-foreground">
                               {element.status === "revision" ? "Upload revised file" : "Upload graphic file"}
                             </p>
-                            <p className="text-xs text-muted-foreground mt-0.5">Drag & drop or click · TIFF / JPG / PDF · max 500 MB</p>
+                            <p className="text-xs text-muted-foreground mt-0.5">Drag & drop or click · TIFF / JPG / PDF / AI / ZIP · max 2000 MB</p>
                           </div>
                         </>
                       )}

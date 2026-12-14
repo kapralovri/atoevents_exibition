@@ -34,12 +34,17 @@ from app.services.stand_matrix import GraphicSlot, expected_pixel_range
 Image.MAX_IMAGE_PIXELS = settings.graphics_max_pixels
 
 # Allowed source formats
-ALLOWED_EXTENSIONS = {".tif", ".tiff", ".pdf", ".jpg", ".jpeg"}
+MANUAL_REVIEW_EXTENSIONS = {".ai", ".zip"}
+ALLOWED_EXTENSIONS = {".tif", ".tiff", ".pdf", ".jpg", ".jpeg"} | MANUAL_REVIEW_EXTENSIONS
 ALLOWED_MIME_TYPES = {
     "image/tiff",
     "image/jpeg",
     "application/pdf",
-    "application/octet-stream",  # some browsers send this for TIFF or JPEG
+    "application/postscript",
+    "application/illustrator",
+    "application/zip",
+    "application/x-zip-compressed",
+    "application/octet-stream",  # some browsers send this for TIFF, JPEG, AI or ZIP
 }
 
 # Small slots still get a generous floor so a designer exporting at a higher
@@ -291,8 +296,10 @@ def validate_jpeg_from_path(path: str, slot: GraphicSlot) -> tuple[bool, str, di
 
 
 def validate_graphic_from_path(path: str, slot: GraphicSlot) -> tuple[bool, str, dict]:
-    """Auto-detect TIFF, PDF, or JPEG and validate accordingly."""
+    """Auto-detect supported graphics and validate previewable formats."""
     ext = _ext(path)
+    if ext in MANUAL_REVIEW_EXTENSIONS:
+        return True, "", {"source": ext.removeprefix(".")}
     if ext == ".pdf":
         return validate_pdf_from_path(path, slot)
     if ext in (".jpg", ".jpeg"):
