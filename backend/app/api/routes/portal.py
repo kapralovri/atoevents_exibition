@@ -51,6 +51,7 @@ from app.services.email_service import (
 )
 from app.services.graphics_validation import (
     ALLOWED_EXTENSIONS,
+    MANUAL_REVIEW_EXTENSIONS,
     GraphicsBusyError,
     build_preview_jpeg_from_path,
     heavy_image_slot,
@@ -464,7 +465,13 @@ _ALLOWED_GRAPHICS_MIME = {
     "image/png",
     "image/jpeg",
     "application/pdf",
-    "application/octet-stream",  # browsers sometimes report this for TIFF
+    "application/postscript",
+    "application/illustrator",
+    "application/x-ai",
+    "application/zip",
+    "application/x-zip-compressed",
+    "application/x-zip",
+    "application/octet-stream",  # browsers sometimes report this for supported source files
 }
 
 
@@ -503,7 +510,16 @@ def me_graphics_presign(
     # the *previous* upload's s3_key when a slot is re-uploaded, and a fixed
     # deterministic key here would make that "old" key identical to the file
     # that was just PUT, deleting it right after finalize() validated it.
-    _ext_map = {"image/jpeg": ".jpg", "application/pdf": ".pdf"}
+    _ext_map = {
+        "image/jpeg": ".jpg",
+        "application/pdf": ".pdf",
+        "application/postscript": ".ai",
+        "application/illustrator": ".ai",
+        "application/x-ai": ".ai",
+        "application/zip": ".zip",
+        "application/x-zip-compressed": ".zip",
+        "application/x-zip": ".zip",
+    }
     _ext_suffix = _ext_map.get(ct, ".tif")
     s3_key = storage.new_upload_key(f"graphics/{ex.id}/{slot_key}", f"{slot_key}{_ext_suffix}")
     result = storage.presign_put(s3_key, content_type=ct)
@@ -699,7 +715,7 @@ def _finalize_graphic_upload(
     except Exception as exc:
         raise HTTPException(400, "File upload is not complete") from exc
     if size_bytes <= 0 or size_bytes > settings.max_upload_bytes:
-        raise HTTPException(400, "File size exceeds the 500 MB limit")
+        raise HTTPException(400, "File size exceeds the 2000 MB limit")
     slot = next(
         (s for s in slots_for_exhibitor(ex.stand_package, ex.stand_configuration, ex.area_m2) if s.key == slot_key),
         None,
@@ -708,46 +724,55 @@ def _finalize_graphic_upload(
         storage.delete_object(s3_key)
         raise HTTPException(400, "Invalid slot")
 
-    # Determine file extension for temp file (preserve for validators)
+    # Determine the source format for validation and storage
     import os as _os
-    src_ext = _os.path.splitext(original_filename)[1].lower() or ".tif"
+    src_ext = _os.path.splitext(original_filename)[1].lower()
     if src_ext not in ALLOWED_EXTENSIONS:
-        src_ext = ".tif"
+        storage.delete_object(s3_key)
+        raise HTTPException(400, "Only TIFF, JPG, PDF, AI or ZIP files are accepted")
     if src_ext == ".pdf":
         mime_type = "application/pdf"
     elif src_ext in (".jpg", ".jpeg"):
         mime_type = "image/jpeg"
+    elif src_ext == ".ai":
+        mime_type = "application/postscript"
+    elif src_ext == ".zip":
+        mime_type = "application/zip"
     else:
         mime_type = "image/tiff"
 
-    with tempfile.NamedTemporaryFile(suffix=src_ext, delete=True) as tmp:
-        storage.download_to_path(s3_key, tmp.name)
-        ok, msg, meta = validate_graphic_from_path(tmp.name, slot)
-        if not ok:
-            storage.delete_object(s3_key)
-            raise HTTPException(400, msg)
+    preview_key = None
+    msg = ""
+    meta = {}
+    if src_ext not in MANUAL_REVIEW_EXTENSIONS:
+        with tempfile.NamedTemporaryFile(suffix=src_ext, delete=True) as tmp:
+            storage.download_to_path(s3_key, tmp.name)
+            ok, msg, meta = validate_graphic_from_path(tmp.name, slot)
+            if not ok:
+                storage.delete_object(s3_key)
+                raise HTTPException(400, msg)
 
-        # Decoding print-size graphics is memory-heavy: one job at a time per
-        # container (validation above only reads headers).
-        try:
-            with heavy_image_slot():
-                preview_bytes = build_preview_jpeg_from_path(tmp.name)
-        except GraphicsBusyError:
-            # Multipart uploads are already completed at this point and cannot
-            # be re-confirmed, so drop the object instead of orphaning it.
-            storage.delete_object(s3_key)
-            raise HTTPException(
-                503,
-                "The server is processing other graphics right now. Please upload the file again in a minute.",
-                headers={"Retry-After": "30"},
+            # Decoding print-size graphics is memory-heavy: one job at a time per
+            # container (validation above only reads headers).
+            try:
+                with heavy_image_slot():
+                    preview_bytes = build_preview_jpeg_from_path(tmp.name)
+            except GraphicsBusyError:
+                # Multipart uploads are already completed at this point and cannot
+                # be re-confirmed, so drop the object instead of orphaning it.
+                storage.delete_object(s3_key)
+                raise HTTPException(
+                    503,
+                    "The server is processing other graphics right now. Please upload the file again in a minute.",
+                    headers={"Retry-After": "30"},
+                )
+            except Exception as e:  # noqa: BLE001 — unreadable pixel data
+                storage.delete_object(s3_key)
+                raise HTTPException(400, f"Could not read the image data, the file may be corrupted: {e}")
+            preview_key = storage.new_upload_key(
+                f"events/{ex.event_id}/exhibitors/{ex.id}/previews", f"{slot_key}.jpg"
             )
-        except Exception as e:  # noqa: BLE001 — unreadable pixel data
-            storage.delete_object(s3_key)
-            raise HTTPException(400, f"Could not read the image data, the file may be corrupted: {e}")
-        preview_key = storage.new_upload_key(
-            f"events/{ex.event_id}/exhibitors/{ex.id}/previews", f"{slot_key}.jpg"
-        )
-        storage.upload_bytes(preview_key, preview_bytes, "image/jpeg")
+            storage.upload_bytes(preview_key, preview_bytes, "image/jpeg")
 
     existing = (
         db.query(GraphicUpload)

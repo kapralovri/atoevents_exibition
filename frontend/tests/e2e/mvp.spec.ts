@@ -385,3 +385,41 @@ test("20e. API /portal/me/exhibitor/graphics returns array", async () => {
     expect(data[0]).toHaveProperty("status");
   }
 });
+
+test("21. Graphics accepts AI and ZIP files up to 2000 MB with 16px helper text", async ({ page }) => {
+  const token = await apiToken(EXHIBITOR.email, EXHIBITOR.password);
+  await page.goto(`${BASE}/login`, { waitUntil: "domcontentloaded" });
+  await page.evaluate((value) => localStorage.setItem("access_token", value), token);
+  await page.goto(`${BASE}/graphics`, { waitUntil: "domcontentloaded" });
+  const acceptedFormats = page.locator("p").filter({ hasText: "Accepted formats:" });
+  await expect(acceptedFormats).toContainText("AI / ZIP");
+  await expect(acceptedFormats).toContainText("2000 MB");
+  const input = page.locator("input[type=file][id^='file-']").first();
+  await expect(input).toBeAttached();
+  await expect(input).toHaveAttribute("accept", /\.ai/);
+  await expect(input).toHaveAttribute("accept", /\.zip/);
+  await expect(page.locator(".page-description")).toHaveCSS("font-size", "16px");
+  await expect(page.locator(".text-xs").first()).toHaveCSS("font-size", "16px");
+});
+
+test("22. Light-theme muted text meets WCAG AA contrast", async ({ page }) => {
+  await page.goto(`${BASE}/login`);
+  const contrast = await page.evaluate(() => {
+    const rootStyles = getComputedStyle(document.documentElement);
+    const probe = document.createElement("span");
+    probe.style.color = `hsl(${rootStyles.getPropertyValue("--muted-foreground")})`;
+    probe.style.backgroundColor = `hsl(${rootStyles.getPropertyValue("--background")})`;
+    document.body.appendChild(probe);
+    const styles = getComputedStyle(probe);
+    const parse = (value: string) => value.match(/[\d.]+/g)!.slice(0, 3).map(Number);
+    const luminance = (rgb: number[]) => rgb
+      .map((channel) => channel / 255)
+      .map((channel) => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4)
+      .reduce((total, channel, index) => total + channel * [0.2126, 0.7152, 0.0722][index], 0);
+    const foreground = luminance(parse(styles.color));
+    const background = luminance(parse(styles.backgroundColor));
+    probe.remove();
+    return (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05);
+  });
+  expect(contrast).toBeGreaterThanOrEqual(4.5);
+});
