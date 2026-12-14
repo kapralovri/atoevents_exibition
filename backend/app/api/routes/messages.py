@@ -1,8 +1,10 @@
 import asyncio
+from datetime import datetime, timezone
 from typing import Annotated, Any, Dict, List
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, get_db
@@ -10,6 +12,7 @@ from app.config import settings
 from app.models.event import Event
 from app.models.exhibitor import Exhibitor
 from app.models.message import Message
+from app.models.message_read import MessageRead
 from app.models.user import User, is_staff
 from app.services import storage
 from app.services.email_service import render_new_message_notification, send_email
@@ -57,6 +60,99 @@ def _serialize(message: Message, sender: User | None) -> Dict[str, Any]:
     }
 
 
+def _mark_read(db: Session, eid: int, user: User) -> None:
+    now = datetime.now(timezone.utc)
+    read = db.query(MessageRead).filter(
+        MessageRead.user_id == user.id,
+        MessageRead.exhibitor_id == eid,
+    ).first()
+    if read:
+        read.last_read_at = now
+    else:
+        db.add(MessageRead(user_id=user.id, exhibitor_id=eid, last_read_at=now))
+    db.commit()
+
+
+@router.get("/conversations")
+def list_conversations(
+    user: Annotated[User, Depends(get_current_user)],
+    db: Session = Depends(get_db),
+) -> List[Dict[str, Any]]:
+    if not is_staff(user.role):
+        raise HTTPException(403, "Staff only")
+    exhibitor_rows = (
+        db.query(Exhibitor, Event)
+        .outerjoin(Event, Event.id == Exhibitor.event_id)
+        .order_by(Exhibitor.company_name)
+        .all()
+    )
+    ranked_messages = db.query(
+        Message.id.label("id"),
+        func.row_number().over(
+            partition_by=Message.exhibitor_id,
+            order_by=(Message.created_at.desc(), Message.id.desc()),
+        ).label("position"),
+    ).subquery()
+    latest_rows = (
+        db.query(Message, User)
+        .join(
+            ranked_messages,
+            and_(Message.id == ranked_messages.c.id, ranked_messages.c.position == 1),
+        )
+        .join(User, User.id == Message.sender_id)
+        .all()
+    )
+    latest_by_exhibitor = {
+        message.exhibitor_id: (message, sender)
+        for message, sender in latest_rows
+    }
+    unread_counts = dict(
+        db.query(Message.exhibitor_id, func.count(Message.id))
+        .join(
+            Exhibitor,
+            and_(
+                Exhibitor.id == Message.exhibitor_id,
+                Exhibitor.user_id == Message.sender_id,
+            ),
+        )
+        .outerjoin(
+            MessageRead,
+            and_(
+                MessageRead.exhibitor_id == Message.exhibitor_id,
+                MessageRead.user_id == user.id,
+            ),
+        )
+        .filter(or_(MessageRead.id.is_(None), Message.created_at > MessageRead.last_read_at))
+        .group_by(Message.exhibitor_id)
+        .all()
+    )
+
+    conversations = []
+    for ex, ev in exhibitor_rows:
+        latest = latest_by_exhibitor.get(ex.id)
+        latest_message = latest[0] if latest else None
+        sender = latest[1] if latest else None
+        conversations.append({
+            "id": ex.id,
+            "company_name": ex.company_name,
+            "event_id": ex.event_id,
+            "event_name": ev.name if ev else "",
+            "stand_package": ex.stand_package,
+            "stand_configuration": ex.stand_configuration,
+            "area_m2": ex.area_m2,
+            "last_message": (
+                latest_message.body
+                if latest_message and latest_message.body
+                else ("Attachment" if latest_message and latest_message.attachment_s3_key else None)
+            ),
+            "last_sender_role": "admin" if sender and is_staff(sender.role) else "exhibitor",
+            "last_message_at": latest_message.created_at.isoformat() if latest_message and latest_message.created_at else None,
+            "unread_count": unread_counts.get(ex.id, 0),
+        })
+    conversations.sort(key=lambda item: item["last_message_at"] or "", reverse=True)
+    return conversations
+
+
 @router.get("/exhibitors/{eid}/messages")
 def list_messages(
     eid: int,
@@ -72,6 +168,7 @@ def list_messages(
         .limit(1000)
         .all()
     )
+    _mark_read(db, eid, user)
     return [_serialize(message, sender) for message, sender in reversed(rows)]
 
 
@@ -132,6 +229,7 @@ def create_message(
     db.add(message)
     db.commit()
     db.refresh(message)
+    _mark_read(db, eid, user)
 
     if is_staff(user.role):
         recipients = [row.email for row in db.query(User).filter(User.id == ex.user_id, User.is_active.is_(True))]

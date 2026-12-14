@@ -45,6 +45,7 @@ const navItems: NavItem[] = [
   { title: "Tasks",           href: "/admin/tasks",      icon: CheckSquare,     role: "admin", section: "main" },
   { title: "Managers",        href: "/admin/managers",   icon: UsersRound,      role: "admin", section: "main" },
   { title: "Audit Log",       href: "/admin/audit",      icon: ClipboardList,   role: "admin", section: "main" },
+  { title: "Messages",        href: "/admin/messages",   icon: MessageSquare,   role: "admin", section: "main" },
   { title: "Analytics",       href: "/admin/analytics",  icon: BarChart3,       role: "admin", section: "main" },
 ];
 
